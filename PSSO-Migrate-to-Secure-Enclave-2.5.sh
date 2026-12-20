@@ -73,7 +73,6 @@ midnight_velvet="#272542"
 url="JAMF_PRO_URL"
 client_id="API_CLIENT_ID"
 client_secret="API_CLIENT_SECRET"
-verify="$6"
 
 # JAMF API AUTHENTICATION FUNCTION
 # --------------------------
@@ -232,12 +231,6 @@ install_psso_se_profile() {
 	# Start authenticated API session
 	updateLog "Starting API session"
 	jamfAPI_auth
-	
-	# Check and verify API login
-	if [[ "$verify" == "yes" ]]; then
-		updateLog "API token: ${token}"
-		updateLog "Token expires in: ${token_expires_in} seconds"
-	fi
 	
 	# This is where the magic happens! The API command adds the computer to the PSSO Secure Enclave group which uninstalls the old profile and installs the new one.
 	group_ID="GROUP_ID"
