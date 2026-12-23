@@ -38,7 +38,7 @@ INFO
 # GLOBAL VARIABLES
 org_name="YOUR ORG"
 script_version="2.5"
-script_name="${0:t:r}"
+script_name="${ZSH_SCRIPT:t:r}"
 currentUser=$(/usr/bin/stat -f '%Su' /dev/console)
 currentUser_id=$(/usr/bin/id -u "$currentUser")
 dialog_bin="/usr/local/bin/dialog"
