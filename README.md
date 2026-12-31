@@ -16,6 +16,7 @@ To make this script work in your environment:
 - You may want to modify the timeout value for the profile install. It is set to 60 seconds - line 259
 - I added the "quit_self_service" function when testers complained about Self Service being in the way. You may not want to use it. The function is used on line 396. The function can be changed to simply kill Self Service instead of using osascript ran as the user.
 - To quit Self Service using osascript, you may want to install a profile to give Jamf Pro permission to run automations. Add the profile ID on line 158
+- If you want to authorize Company Portal to autofill passkeys fill in the custom trigger for your passkey auth policy on line 437. This function is called in line 375. If you don't want to run this function, remove it from line 375.
 
 READ THE SCRIPT TO FIND OTHER AREAS THAT YOU MAY NEED TO CHANGE. I MAY NOT HAVE MENTIONED ALL OF THEM HERE.
 
