@@ -8,12 +8,9 @@ TITLE: PSSO Migrate to Secure Enclave
 VERSION: 2.5
 PURPOSE: Migrate users from PSSO using password sync to PSSO using Secure Enclave. Prompt users to start and follow the process.
 
-This script was meant for user-initiated migrations to Secure Enclave but can also be used to prompt users at check-in.
-If no current PSSO registration is found, the user will be prompted to register.
+If no PSSO registration is found, the user will be prompted to register.
 
-While the user is following registation steps function "waiting_for_psso_se" monitors progress. It will terminate after 180 seconds
-if no registration is completed.
-
+While the user is following steps for PSSO Secure Enclave registration, their progress is monitored.
 To be considered a successful registration: 
 	• The PSSO Secure Enclave profile must be installed.
 	• An alternate security identity must be present
@@ -27,17 +24,13 @@ swap is instant but the script has the smarts to wait until the profile change i
 not installed within 60 seconds, the script will display an alert to the user. A 3 minute timer is set for registration. An alert 
 will be displayed if the 3 minute timer runs out with no successful registration.
 
-To automatically enable Company Portal to autofill passkeys, a policy using this script is used:
-https://github.com/ScottEKendall/Microsoft-Platform-SSO/blob/main/scripts/Enforce%20Portal%20AutoFill.sh
-THANK YOU SCOTT KENDALL!
-
 12/14/2026 | Howie Canterbury
 ----------------------------------------
 INFO
 
 # GLOBAL VARIABLES
-org_name="YOUR ORG"
 script_version="2.5"
+org_name="YOUR ORG"
 script_name="${ZSH_SCRIPT:t:r}"
 currentUser=$(/usr/bin/stat -f '%Su' /dev/console)
 currentUser_id=$(/usr/bin/id -u "$currentUser")
@@ -55,20 +48,10 @@ freshmaker_green="#50DEAF"
 deep_sea="#00348A"
 midnight_velvet="#272542"
 
-# Check Swift Dialog version; set "nogradient" option for banner if running 3.1 or greater
-	dialog_version=$(/usr/local/bin/dialog --version)
-	autoload -Uz is-at-least
-	if [[ -n "$dialog_version" ]] && is-at-least 3.1 "$dialog_version"; then
-		gradient="nogradient"
-	else
-		gradient=""
-	fi
-
 # JAMF PRO API LOGIN
 # --------------------------
 # Parameter 4: API client ID
 # Parameter 5: API client secret
-# Parameter 6: Enter "yes" to validate API login
 # --------------------------
 url="JAMF_PRO_URL"
 client_id="API_CLIENT_ID"
@@ -97,7 +80,7 @@ updateLog() {
 	echo "${timestamp} | ${message}" | /usr/bin/tee -a "$log_file"
 }
 
-# QUIT SWIFT DIALOG - Not currently used
+# QUIT SWIFT DIALOG
 # ------------------------------------------
 quit_dialog() {
 	echo "quit:" >> /var/tmp/dialog.log
@@ -113,14 +96,24 @@ quit_dialog() {
 quit_self_service() {
 	# Exit early if Self Service isn't running
 	/usr/bin/pgrep "Self Service" >/dev/null 2>&1 || return 0
-	
+
+	# Check if Jamf permissions profile is installed to allow running AppleScripts
+	check_for_jamf_profile || {
+		print "Jamf permissions profile not installed. Cannot quit Self Service via AppleScript."
+		return 0
+	}
+
+	print "Attempting to quit Self Service."
+	runAsUser /usr/bin/osascript -e 'tell application "Self Service" to quit' >/dev/null 2>&1 || true
+	sleep 2
+
 	if /usr/bin/pgrep "Self Service" >/dev/null 2>&1; then
-		print "Self Service running. Quitting."
+		print "Self Service still running. Force quitting."
 		/usr/bin/pkill "Self Service" || true
 	else
 		print "Self Service quit successfully."
 	fi
-	
+
 	return 0
 }
 
@@ -136,7 +129,7 @@ exit_success() {
 # ------------------------------------------
 exit_with_error() {
 	local message="$1"
-
+	quit_dialog
 	updateLog "ERROR - ${script_name}: ${message}"
 	exit 1
 }
@@ -159,17 +152,59 @@ jamfRecon() {
 	"$jamfAgent" recon > /dev/null 2>&1
 }
 
-# CHECK FOR SWIFT DIALOG
+# CHECK FOR JAMF PERMISSIONS PROFILE
+# ------------------------------------------
+check_for_jamf_profile() {
+	local jamf_permissions="XXXXXXXX" # Profile ID
+	local check_installed
+
+	check_installed=$(/usr/bin/profiles -C -v 2>/dev/null | /usr/bin/awk -F: -v id="$jamf_permissions" '
+		/attribute: profileIdentifier/ {
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", $NF)
+			if ($NF == id) { print $NF; exit }
+		}
+	') || true
+
+	[[ "$check_installed" == "$jamf_permissions" ]] && return 0
+	return 1
+}
+
+# CHECK FOR SWIFT DIALOG -
 # ------------------------
 dialog_check() {
-	print "Checking for Swift Dialog"
-	[[ -e "$dialog_bin" ]] || { 
-		print "Swift Dialog not installed. Installing..."
-		jamfPolicy "install-swiftdialog"
-		return 0
-	}
-	
-	print "Swift Dialog Installed. Continuing"
+	local min_version="3.1"
+	local dialog_version=""
+	local install_policy="CUSTOM TRIGGER TO INSTALL SWIFT DIALOG"
+
+	autoload -Uz is-at-least
+
+	print "Checking for Swift Dialog (minimum version ${min_version})..."
+
+	if [[ -x "$dialog_bin" ]]; then
+		dialog_version=$("$dialog_bin" --version 2>/dev/null || true)
+		if [[ -n "$dialog_version" ]] && is-at-least "$min_version" "$dialog_version"; then
+			print "Swift Dialog ${dialog_version} installed. Continuing..."
+			return 0
+		fi
+		print "Swift Dialog ${dialog_version:-unknown} is below ${min_version}. Installing..."
+	else
+		print "Swift Dialog is not installed. Installing..."
+	fi
+
+	jamfPolicy "${install_policy}" || true
+	sleep 2
+
+	# Verify install was successful
+	if [[ -x "$dialog_bin" ]]; then
+		dialog_version=$("$dialog_bin" --version 2>/dev/null || true)
+		if [[ -n "$dialog_version" ]] && is-at-least "$min_version" "$dialog_version"; then
+			print "Swift Dialog ${dialog_version} installed successfully. Continuing..."
+			return 0
+		fi
+	fi
+
+	print "Swift Dialog ${min_version}+ failed to install (found: ${dialog_version:-none}). Exiting..."
+	exit 1
 }
 
 # CHECK LOGGED IN USER
@@ -194,10 +229,12 @@ runAsUser() {
 # CHECK FOR COMPANY PORTAL
 #-----------------------------------------
 check_comp_portal() {
+	local install_policy="CUSTOM TRIGGER TO INSTALL SWIFT DIALOG"
+	
 	updateLog "Checking for Company Portal..."
 	[[ -d "$comp_portal" ]] || { 
 		updateLog "Company Portal not installed. Installing..."
-		jamfPolicy "install-companyportal"
+		jamfPolicy "${install_policy}"
 		sleep 2
 	}
 	
@@ -212,14 +249,11 @@ alt_sec_ID() {
 	alt_sec=$(/usr/bin/dscl . -read /Users/"$currentUser" dsAttrTypeStandard:AltSecurityIdentities 2>/dev/null | /usr/bin/awk -F'SSO:' '/PlatformSSO/ {print $2}') || true
 
 	[[ -n "$alt_sec" ]] && return 0
-	
 	return 1
 }
 
 # INSTALL PLATFORM SINGLE SIGN-ON SECURE ENCLAVE PROFILE
 # Add computer to Platform Single Sign-on Secure Enclave static group
-# This group is excluded from the Platform Single Sign-on Password Sync profile. This will trigger its removal.
-# Group ID: JAMF PRO STATIC GROUP SCOPED TO RECEIVE PSSO SECURE ENCLAVE PROFILE
 # ---------------------------
 install_psso_se_profile() {
 	local timeout=60
@@ -232,11 +266,11 @@ install_psso_se_profile() {
 	updateLog "Starting API session"
 	jamfAPI_auth
 	
-	# This is where the magic happens! The API command adds the computer to the PSSO Secure Enclave group which uninstalls the old profile and installs the new one.
-	group_ID="GROUP_ID"
+	# The API command adds the computer to the PSSO Secure Enclave group which uninstalls the old profile and installs the new one.
+	group_ID="XXXXX"
 	serial=$(/usr/sbin/system_profiler SPHardwareDataType 2>/dev/null | /usr/bin/awk -F': ' '/Serial Number/ {print $2}')
-	jss_ID=$(curl -sS -G ${url}/api/v1/computers-inventory --data-urlencode filter=hardware.serialNumber=="${serial}" --data-urlencode "section=GENERAL" --header "Authorization: Bearer ${token}" --header "Accept: application/json" | jq -r '.results[0].id')	
-	
+	jss_ID=$(curl -sS -G "${url}/api/v1/computers-inventory" --data-urlencode filter=hardware.serialNumber=="${serial}" --data-urlencode "section=GENERAL" --header "Authorization: Bearer ${token}" --header "Accept: application/json" | jq -r '.results[0].id')	
+
 	updateLog "Uninstalling Platform Single Sign-on password sync profile. Installing Platform Single Sign-on Secure Enclave profile. Assigning to group ID ${group_ID}"
 	
 	# Run API call to add the computer to the PSSO Secure Enclave group
@@ -248,7 +282,7 @@ install_psso_se_profile() {
 		sleep 2
 		check_for_profile && { updateLog "PSSO Secure Enclave profile has been installed. Continuing..."; return 0; }
 	done
-
+	
 	updateLog "Timed out after ${timeout} seconds waiting for the PSSO Secure Enclave profile to install."
 	display_timeout_retry_dialog "profile"
 }
@@ -266,10 +300,10 @@ token_status() {
 	fi
 }
 
-# CHECK PROFILE INSTALL STATUS - Using profile ID
+# CHECK PROFILE INSTALL STATUS - Using profile IDs for better accuracy
 # ------------------------
 check_for_profile() {
-	local psso_se_id="YOUR_PROFILE_ID"
+	local psso_se_id="XXXXXXXXXXXXXX" # Profile ID
 	local check_installed
 	
 	check_installed=$(profiles -C -v 2>/dev/null | awk -F: '/attribute: profileIdentifier/{gsub(/^[[:space:]]+/, "", $NF); print $NF}' | grep -E "$psso_se_id" | head -n 1)
@@ -291,17 +325,17 @@ psso_login_type() {
 		
 		case "$loginType" in
 			POLoginTypeUserSecureEnclaveKey)
-				print "Secure Enclave"
+				echo "Secure Enclave"
 			;;
 			POLoginTypePassword)
-				print "Password Sync"
+				echo "Password Sync"
 			;;
 			*)
-				print "User not registered"
+				echo "User not registered"
 			;;
 		esac
 	else
-		print "User not registered"
+		echo "User not registered"
 	fi
 }
 
@@ -342,7 +376,7 @@ waiting_for_psso_se() {
 			# Run Jamf inventory; ensures that PSSO status shows in inventory
 			updateLog "Running inventory to update PSSO status for this Mac."
 			jamfRecon
-			return 0
+			exit 0
 		fi
 	done
 
@@ -374,14 +408,15 @@ run_psso_prompts() {
 			;;
 
 		*)
-			exit_with_error "Update prompt returned unexpected exit code ${update_result}. Terminating migration."
+			updateLog "Update prompt returned unexpected exit code ${update_result}. Terminating migration."
+			exit 1
 			;;
 	esac
 
 	# Process input from display notification prompt
 	case "$notification_result" in
 		0)
-			# Not currently in use. Notification has a 20-second hidden timer. Original function required user to click a Continue button
+			# Not currently in use. Notification has a 20-second hidden timer.
 			updateLog "User clicked Continue."
 			return 0
 			;;
@@ -399,15 +434,17 @@ run_psso_prompts() {
 # AUTHORIZE COMPANY PORTAL TO AUTOFILL PASSKEYS
 # ------------------------
 passkey_auth() {
+	local auth_policy="CUSTOM TRIGGER FOR PASSKEY AUTH "
+	
 	updateLog "Authorizing Company Portal to auto-fill passkeys"
-	jamfPolicy passkeyauth-companyportal
+	jamfPolicy "${auth_policy}"
 	
 	sleep 2
 	
 	passkey_auth_status && { updateLog "Company Portal has been authorized to autofill passkeys"; return 0; }
 	
 	# If passkey auth failed
-	updateLog "Failed to authorize Company Portal to autofill passkeys. Will try again later at check-in."
+	updateLog "Failed to authorize Company Portal to autofill passkeys."
 	return 1
 }
 
@@ -438,7 +475,7 @@ display_update_prompt()  {
 		--bannertitle "Mac + ${org_name} Account Upgrade"
 		--bannerheight "50"
 		--titlefont "color=white,size=24,weight=light,shadow=1"		
-		--bannerimage "color=${deep_sea},${gradient}"
+		--bannerimage "color=${deep_sea},nogradient"
 		--icon "SF=macbook.gen2,palette=${deep_sea},none,${celtic_blue}"
 		--overlayicon "SF=lock.shield.fill,palette=${freshmaker_green},none,${midnight_velvet},bgcolor=none"
 		--iconsize "200"
@@ -447,7 +484,7 @@ display_update_prompt()  {
 		--buttonsize "large"
 		--button1symbol "lock.shield,color=${freshmaker_green},weight=bold"
 		--buttontextsize "18"
-		--background "color=white,${gradient}"
+		--background "color=white,nogradient"
 		--helpsheetbuttontext "Got it!"
 		--helpmessage "### We're upgrading your Mac + ${org_name} sign-in.\n This upgrade changes your Platform Single Sign-on configuration from password sync to storing your account in your Mac's Secure Enclave.<br>A secure private key will be stored on your Mac instead of your password.<br><br>Your Mac password will no longer be synchronized with your ${org_name} Entra ID password. Why is this better?<br>• No sign-in issues after changing your ${org_name} password.<br>• Your password can't be stolen since it won't be stored on your Mac.<br>• More secure access to ${org_name} services using passkeys instead of your password.<br><br>### No more password sync. Change your Mac password as often as you like. Your ${org_name} account will be unaffected.<br>"
 		--appearance "light"
@@ -469,13 +506,13 @@ display_notification()  {
 		--bannertitle "Look for Registration Required notification"
 		--bannerheight "50"
 		--titlefont "color=white,size=24,weight=light,shadow=1"		
-		--bannerimage "color=${deep_sea},${gradient}"
+		--bannerimage "color=${deep_sea},nogradient"
 		--message "### Look for Registration Required prompt.<br>Click date and time to check Notification Center if the registration prompt has not appeared.<br><br>From the prompt, click **Register** to begin."
 		--background "color=white,nogradient"
 		--image "https://raw.githubusercontent.com/howieisaacks/Images/main/PSSOSE-Register-Prompt.png"
 		--imagecaption "If screen sharing, click date and time to show notification."
 		--appearance "light"
-		--button1text "none"
+		--button1text "none" # Hides the button in Swift Dialog
 		--height "450"
 		--timer "20"
 		--hidetimerbar
@@ -514,7 +551,7 @@ display_timeout_retry_dialog() {
 		--ontop
 		--bannertitle "$dialog_title"
 		--titlefont "colour=white,size=24,weight=regular,shadow=1"
-		--bannerimage "color=${deep_sea},${gradient}"
+		--bannerimage "colour=${deep_sea},nogradient"
 		--bannerheight "50"
 		--appearance "light"
 		--background "color=white,nogradient"
@@ -565,9 +602,11 @@ preflight() {
 			;;
 			"Password Sync")
 				updateLog "PSSO login type is currently $(psso_login_type). Prompting user to migrate to Secure Enclave."
+				return 0
 			;;
 			*)
 				updateLog "Platform Single Sign-on is not registered. Prompting to register Platform Single Sign-on Secure Enclave"
+				return 0
 			;;
 		esac
 }
@@ -579,9 +618,7 @@ main() {
 	local no_preflight="$1"
 	
 	# Run preflight checks; if retrying, preflight will not run.
-	if [[ "$no_preflight" != "retry" ]]; then
-	preflight
-	fi
+	[[ "$no_preflight" != "retry" ]] && preflight
 	
 	# Display prompt to upgrade account
 	run_psso_prompts
@@ -590,11 +627,11 @@ main() {
 	waiting_for_psso_se
 }
 
-# RUN ALL FUNCTIONS
+# RUN
 # -----------------------------------
 main "$@"
 
 
 
-# TEST A FUNCTION
+# TEST
 # -----------------------------------
