@@ -3,15 +3,19 @@
 Prompt users to upgrade their Platform Single Sign-on registration from password sync login type to Secure Enclave. All Swift Dialog functions in this script use the "nogradient" option. Swift Dialog version 3.1 is required for this.
 
 To make this script work in your environment:
-- Add your own Jamf Pro server URL - line 73
-- Add a Jamf Pro API client ID - line 74
-- Add Jamf Pro API client secret - line 75
-- Change the colors used. Look for colors under heading "INTERFACE COLORS" - line 48
-- Add your organization name to org_name - line 39
-- You may want to edit the help message in the initial prompt - line 459
-- This script checks for the PSSO Secure Enclave profile install success using the profile's ID. Add your profile ID - line 279
-- To remove the PSSO password sync profile (if installed) and install the PSSO Secure Enclave profile the script adds the Mac to a static group. Add your own group ID to line 243
-- Modify "dialog_check" function. Add your Jamf Pro policy custom trigger for installing Swift Dialog.
+- Add your own Jamf Pro server URL - line 56
+- Add a Jamf Pro API client ID - line 57
+- Add Jamf Pro API client secret - line 58
+- Change the colors used. Look for colors under heading "INTERFACE COLORS" - line 41
+- Add your organization name to org_name - line 33
+- You may want to edit the help message in the initial prompt - line 487
+- This script checks for the PSSO Secure Enclave profile install success using the profile's ID. Add your profile ID - line 306
+- To remove the PSSO password sync profile (if installed) and install the PSSO Secure Enclave profile the script adds the Mac to a static group. Add your own group ID to line 270
+- Modify "dialog_check" function. Add your Jamf Pro policy custom trigger for installing Swift Dialog - line 177
+- Modify "check_comp_portal" function. Add your Jamf Pro policy custom trigger for installing Company Portal - line 232
+- You may want to modify the timeout value for the profile install. It is set to 60 seconds - line 259
+- I added the "quit_self_service" function when testers complained about Self Service being in the way. You may not want to use it. The function is used on line 396. The function can be changed to simply kill Self Service instead of using osascript ran as the user.
+- To quit Self Service using osascript, you may want to install a profile to give Jamf Pro permission to run automations. Add the profile ID on line 158
 
 READ THE SCRIPT TO FIND OTHER AREAS THAT YOU MAY NEED TO CHANGE. I MAY NOT HAVE MENTIONED ALL OF THEM HERE.
 
